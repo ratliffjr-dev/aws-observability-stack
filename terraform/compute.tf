@@ -9,7 +9,7 @@ resource "random_password" "grafana" {
 }
 
 resource "aws_ssm_parameter" "grafana_admin_password" {
-  name  = "/aws-observability-stack/grafana-admin-password"
+  name  = "/obs-stack/grafana-admin-password"
   type  = "SecureString"
   value = random_password.grafana.result
 }

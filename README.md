@@ -89,10 +89,27 @@ Every Prometheus alert email includes a link to its runbook, and a **RESOLVED** 
 
 ## Results
 
-> Filled in from a real run. See [Deploy and test it](#deploy-and-test-it).
+Deployed with `terraform apply` into a fresh AWS account, tested by breaking things on purpose with `scripts/chaos.sh`, then destroyed.
 
-| Test | Result |
-|---|---|
+| Test | Path | Result |
+|---|---|---|
+| **First boot** | Terraform → user data → config cloned from this repo | All 4 scrape targets **UP** and the dashboard provisioned, with **no manual steps** |
+| **Live app metrics** | app `/metrics` → Prometheus → Grafana | 2.0 req/s from the traffic generator, **p95 latency 4.8 ms** |
+| **CPU stress** on target-01 | Prometheus → Alertmanager → SNS → email | `HighCPU` fired at **100% CPU** after the 2-minute threshold, with the runbook link in the email |
+| **App stopped** on target-01 | Prometheus → Alertmanager → SNS → email | `AppDown` (**critical**) fired after the 1-minute threshold |
+| **CloudWatch alarm** forced | CloudWatch → SNS → email | Email in **under a minute**, then the alarm **recovered to OK on its own** |
+| **Teardown** | `terraform destroy` | Everything removed. The $1 budget guardrail stays. |
+
+<table>
+<tr><td><b>Prometheus: every target UP on first boot</b><br><img src="docs/screenshots/targets.png" alt="Prometheus target health page with all targets up"></td></tr>
+<tr><td><b>Alert: CPU stress test</b><br><img src="docs/screenshots/highcpu-alert-email.png" alt="FIRING HighCPU on target-01 email with runbook link"></td></tr>
+<tr><td><b>Alert: app stopped</b><br><img src="docs/screenshots/appdown-alert-email.png" alt="FIRING AppDown on target-01 email"></td></tr>
+<tr><td><b>Alert: CloudWatch watching the monitor</b><br><img src="docs/screenshots/cloudwatch-alarm-email.png" alt="CloudWatch ALARM email for monitor-01 high CPU"></td></tr>
+</table>
+
+Screenshots are cropped to leave out the AWS account ID, ARNs and email address.
+
+---|---|
 | `terraform apply` to all targets UP | __ |
 | CPU stress on target-01 → `HighCPU` email | __ |
 | App stopped → `AppDown` email, then RESOLVED after restart | __ |
@@ -175,6 +192,7 @@ This removes both servers and everything else in the main stack. The budget stay
 
 | Problem | Cause | Fix |
 |---|---|---|
+| `terraform apply` failed creating the Grafana password: `AccessDeniedException: No access to reserved parameter name` | SSM Parameter Store reserves every name beginning with `aws` or `ssm`, including `/aws-observability-stack/...` | Renamed the path to `/obs-stack/grafana-admin-password`. Terraform kept the resources it had already created and finished the rest on the next apply. |
 | node-exporter on the monitor would report the container's network traffic instead of the server's | In Docker's default bridge network, the exporter only sees its own virtual network interface | Ran node-exporter with `network_mode: host`, and pointed Prometheus at it through `host.docker.internal` |
 | Alertmanager inside a container needs AWS credentials to publish to SNS | IMDSv2 defaults to a hop limit of 1, which blocks containers from reaching instance metadata | Set the hop limit to 2, so containers can use the instance role without storing any keys |
 
@@ -182,6 +200,7 @@ This removes both servers and everything else in the main stack. The budget stay
 
 ## Next steps
 
+- **Clickable alert links:** set Prometheus `--web.external-url`, so the email's "Source" link points at the real Prometheus address instead of the container hostname
 - **Logs:** Loki + Promtail, so logs and metrics sit side by side in Grafana
 - **Remote state:** an S3 backend with state locking, for team use
 - **Private networking:** move both servers to private subnets with VPC endpoints for SSM and SNS
