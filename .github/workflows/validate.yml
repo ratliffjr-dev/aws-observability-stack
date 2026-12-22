@@ -1,0 +1,54 @@
+# Validates infrastructure and monitoring config on every push. Deploying is manual (terraform apply).
+name: Validate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  terraform:
+    name: Terraform fmt + validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - run: terraform fmt -check -recursive terraform/
+      - name: Validate main stack
+        run: terraform -chdir=terraform init -backend=false -input=false && terraform -chdir=terraform validate
+      - name: Validate budget stack
+        run: terraform -chdir=terraform/budget init -backend=false -input=false && terraform -chdir=terraform/budget validate
+
+  monitoring:
+    name: Prometheus, Alertmanager and Grafana config
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Prometheus config and alert rules (promtool)
+        run: |
+          docker run --rm -v "$PWD/monitoring/prometheus:/etc/prometheus" --entrypoint promtool \
+            prom/prometheus:v3.1.0 check rules /etc/prometheus/rules/alerts.yml
+          docker run --rm -v "$PWD/monitoring/prometheus:/etc/prometheus" --entrypoint promtool \
+            prom/prometheus:v3.1.0 check config --syntax-only /etc/prometheus/prometheus.yml
+
+      - name: Alertmanager config (amtool)
+        run: |
+          sed -e 's|__SNS_TOPIC_ARN__|arn:aws:sns:us-east-1:000000000000:ci-check|' -e 's|__AWS_REGION__|us-east-1|' \
+            monitoring/alertmanager/alertmanager.yml.tmpl > /tmp/alertmanager.yml
+          docker run --rm -v /tmp/alertmanager.yml:/tmp/am.yml --entrypoint amtool \
+            prom/alertmanager:v0.28.0 check-config /tmp/am.yml
+
+      - name: Grafana dashboard JSON
+        run: python3 -c "import json; d=json.load(open('monitoring/grafana/dashboards/overview.json')); print(d['title'], '-', len(d['panels']), 'panels')"
+
+      - name: Shell scripts (shellcheck)
+        run: shellcheck scripts/*.sh

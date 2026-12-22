@@ -1,0 +1,12 @@
+# Terraform state and vars hold resource IDs, IPs, your email and the Grafana password
+*.tfstate
+*.tfstate.*
+.terraform/
+*.tfvars
+!*.tfvars.example
+crash.log
+
+# Rendered at boot on the server, never committed
+monitoring/.env
+monitoring/alertmanager/alertmanager.yml
+monitoring/prometheus/targets/*.json

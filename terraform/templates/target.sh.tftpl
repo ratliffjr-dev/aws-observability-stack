@@ -1,0 +1,21 @@
+#!/bin/bash
+# Boot script for target-01 (rendered by Terraform). Log: /var/log/user-data.log
+set -euxo pipefail
+exec > >(tee /var/log/user-data.log) 2>&1
+
+dnf install -y docker
+dnf install -y stress-ng || echo "stress-ng unavailable; the CPU test falls back to a busy loop"
+systemctl enable --now docker
+
+# Host metrics
+docker run -d --name node-exporter --restart unless-stopped --net host --pid host \
+  -v /:/host:ro,rslave prom/node-exporter:v1.8.2 --path.rootfs=/host
+
+# The application under observation (the same image the CI/CD pipeline ships)
+docker run -d --name app --restart unless-stopped -p 5000:5000 \
+  -e APP_ENV=aws -e APP_MESSAGE="Hello from EC2" -e API_KEY="$(openssl rand -hex 16)" \
+  ${app_image}
+
+# Steady background traffic so the app dashboards have data
+docker run -d --name traffic --restart unless-stopped --net host curlimages/curl:8.11.1 \
+  sh -c 'while true; do curl -s -o /dev/null http://localhost:5000/api/info; sleep 0.5; done'
