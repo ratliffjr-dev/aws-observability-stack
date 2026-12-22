@@ -1,0 +1,17 @@
+# Rendered at boot (placeholders filled from Terraform). Alerts go to SNS, which emails you.
+# Alertmanager signs requests with the EC2 instance role: no AWS keys on the server.
+route:
+  receiver: sns-email
+  group_by: [alertname, instance]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+
+receivers:
+  - name: sns-email
+    sns_configs:
+      - topic_arn: __SNS_TOPIC_ARN__
+        sigv4:
+          region: __AWS_REGION__
+        subject: '[{{ .Status | toUpper }}] {{ .CommonLabels.alertname }} on {{ .CommonLabels.instance }}'
+        send_resolved: true

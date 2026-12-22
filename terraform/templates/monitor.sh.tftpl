@@ -1,0 +1,35 @@
+#!/bin/bash
+# Boot script for monitor-01 (rendered by Terraform). Log: /var/log/user-data.log
+set -euxo pipefail
+exec > >(tee /var/log/user-data.log) 2>&1
+
+dnf install -y docker git
+systemctl enable --now docker
+mkdir -p /usr/libexec/docker/cli-plugins
+curl -fsSL "https://github.com/docker/compose/releases/download/v2.32.4/docker-compose-linux-x86_64" \
+  -o /usr/libexec/docker/cli-plugins/docker-compose
+chmod +x /usr/libexec/docker/cli-plugins/docker-compose
+
+# All monitoring config comes from the repo (config as code)
+git clone --depth 1 --branch "${repo_branch}" "${repo_url}" /opt/stack
+cd /opt/stack/monitoring
+
+# Scrape targets: target-01's private IP is only known at deploy time
+cat > prometheus/targets/node.json <<JSON
+[{"targets": ["${target_ip}:9100"], "labels": {"instance": "target-01", "role": "app-server"}}]
+JSON
+cat > prometheus/targets/app.json <<JSON
+[{"targets": ["${target_ip}:5000"], "labels": {"instance": "target-01", "service": "k8s-app-backend"}}]
+JSON
+
+sed -e "s|__SNS_TOPIC_ARN__|${sns_topic_arn}|" -e "s|__AWS_REGION__|${aws_region}|" \
+  alertmanager/alertmanager.yml.tmpl > alertmanager/alertmanager.yml
+
+# Grafana admin password comes from SSM Parameter Store; it's never in the repo or in user data
+umask 077
+GF_PASS=$(aws ssm get-parameter --region "${aws_region}" --name "${grafana_param}" \
+  --with-decryption --query Parameter.Value --output text)
+echo "GF_SECURITY_ADMIN_PASSWORD=$GF_PASS" > .env
+unset GF_PASS
+
+docker compose up -d
